@@ -40,7 +40,7 @@ export const M4 = {
   rx(m, a){ const c=Math.cos(a), s=Math.sin(a); for(let i=0;i<4;i++){ const y=m[4+i], z=m[8+i]; m[4+i]=y*c+z*s; m[8+i]=z*c-y*s; } return m; },
   rz(m, a){ const c=Math.cos(a), s=Math.sin(a); for(let i=0;i<4;i++){ const x=m[i], y=m[4+i]; m[i]=x*c+y*s; m[4+i]=y*c-x*s; } return m; },
 };
-export const ENGINE_V = 11;
+export const ENGINE_V = 12;
 export const hex = h => [((h>>16)&255)/255, ((h>>8)&255)/255, (h&255)/255];
 
 // ---------------- unit cube (24 verts) ----------------
@@ -110,9 +110,22 @@ function cylGeo(){
 
 // ---------------- static mesh from boxes ----------------
 // box: {x0,y0,z0,x1,y1,z1, m, c:[r,g,b]}  or rotated decor {rot:1, cx,cy,cz, sx,sy,sz, yaw, pitch, roll, m, c}
+// unit round shapes for the static mesh (centred, size 1): smooth normals, low poly
+const SHAPES = (() => {
+  const ball=()=>{ const S=12, Rg=8, P=[], N=[], I=[]; for(let j=0;j<=Rg;j++){ const th=j/Rg*Math.PI, y=Math.cos(th), r=Math.sin(th);
+      for(let i=0;i<=S;i++){ const ph=i/S*Math.PI*2, x=r*Math.cos(ph), z=r*Math.sin(ph); P.push(x*.5,y*.5,z*.5); N.push(x,y,z); } }
+    for(let j=0;j<Rg;j++) for(let i=0;i<S;i++){ const o=j*(S+1)+i; I.push(o,o+1,o+S+1, o+1,o+S+2,o+S+1); } return {P,N,I}; };
+  const cyl=(top)=>{ const S=12, P=[], N=[], I=[], k=top<1?1/Math.hypot(1,(1-top)*.5):1, ny=top<1?(1-top)*.5*k:0;
+    for(let i=0;i<=S;i++){ const a=i/S*Math.PI*2, x=Math.cos(a), z=Math.sin(a); P.push(x*.5,-.5,z*.5, x*.5*top,.5,z*.5*top); N.push(x*k,ny,z*k, x*k,ny,z*k); }
+    for(let i=0;i<S;i++){ const o=i*2; I.push(o,o+1,o+2, o+2,o+1,o+3); }
+    if(top>0){ const c=P.length/3; P.push(0,.5,0); N.push(0,1,0); for(let i=0;i<=S;i++){ const a=i/S*Math.PI*2; P.push(Math.cos(a)*.5*top,.5,Math.sin(a)*.5*top); N.push(0,1,0); } for(let i=0;i<S;i++) I.push(c,c+2+i,c+1+i); }
+    return {P,N,I}; };
+  return { ball:ball(), cyl:cyl(1), cone:cyl(0), taper:cyl(.62) };
+})();
 export function buildStatic(boxes){
-  let nv=0; for(const b of boxes) nv += 24;
-  const pos=new Float32Array(nv*3), nrm=new Float32Array(nv*3), col=new Float32Array(nv*4), mat=new Float32Array(nv), idx=new Uint32Array(nv/4*6);
+  boxes = boxes.filter(b=>!b.inv);
+  let nv=0, ni=0; for(const b of boxes){ const g=b.shape&&SHAPES[b.shape]; if(g){ nv+=g.P.length/3; ni+=g.I.length; } else { nv+=24; ni+=36; } }
+  const pos=new Float32Array(nv*3), nrm=new Float32Array(nv*3), col=new Float32Array(nv*4), mat=new Float32Array(nv), idx=new Uint32Array(ni);
   let v=0, ii=0; const M=M4.create();
   for(const b of boxes){
     const c=b.c || [1,1,1]; const jit = b.nj ? 1 : 0.94 + 0.12*((Math.sin((b.x0||b.cx||0)*12.9898 + (b.z0||b.cz||0)*78.233)*43758.5453)%1+1)%1;
@@ -120,6 +133,18 @@ export function buildStatic(boxes){
     if(b.rot){ cx=b.cx; cy=b.cy; cz=b.cz; sx=b.sx; sy=b.sy; sz=b.sz; rot=true; M4.ident(M); M4.tr(M,cx,cy,cz); M4.ry(M,b.yaw||0); M4.rx(M,b.pitch||0); M4.rz(M,b.roll||0); M4.sc(M,sx,sy,sz); }
     else { cx=(b.x0+b.x1)/2; cy=(b.y0+b.y1)/2; cz=(b.z0+b.z1)/2; sx=b.x1-b.x0; sy=b.y1-b.y0; sz=b.z1-b.z0; }
     const ground = !rot && b.y0 < 0.06;
+    const g = b.shape && SHAPES[b.shape];
+    if(g){ if(!rot){ M4.ident(M); M4.tr(M,cx,cy,cz); M4.sc(M,sx,sy,sz); }
+      const o=v, c2=b.c2||c;
+      for(let k=0;k<g.P.length/3;k++){ const lx=g.P[k*3], ly=g.P[k*3+1], lz=g.P[k*3+2];
+        let nx=g.N[k*3]/(sx*sx||1), ny=g.N[k*3+1]/(sy*sy||1), nz=g.N[k*3+2]/(sz*sz||1);
+        const tx=M[0]*nx+M[4]*ny+M[8]*nz, ty=M[1]*nx+M[5]*ny+M[9]*nz, tz=M[2]*nx+M[6]*ny+M[10]*nz, l=Math.hypot(tx,ty,tz)||1;
+        const x=M[0]*lx+M[4]*ly+M[8]*lz+M[12], y=M[1]*lx+M[5]*ly+M[9]*lz+M[13], z=M[2]*lx+M[6]*ly+M[10]*lz+M[14];
+        const t=ly+.5, ao=b.shape==='ball' ? .72+.28*Math.min(1,t*1.6) : .8+.2*t, cc=[c[0]+(c2[0]-c[0])*t, c[1]+(c2[1]-c[1])*t, c[2]+(c2[2]-c[2])*t];
+        pos[v*3]=x; pos[v*3+1]=y; pos[v*3+2]=z; nrm[v*3]=tx/l; nrm[v*3+1]=ty/l; nrm[v*3+2]=tz/l;
+        col[v*4]=cc[0]*ao*jit; col[v*4+1]=cc[1]*ao*jit; col[v*4+2]=cc[2]*ao*jit; col[v*4+3]=1; mat[v]=b.m||0; v++; }
+      for(const q of g.I) idx[ii++]=o+q;
+      continue; }
     for(let f=0; f<6; f++){
       const [n, cs] = FACES[f];
       let nx=n[0], ny=n[1], nz=n[2];
@@ -191,20 +216,25 @@ float shadowAt(vec3 wp, vec3 n){
 // filmic finish: soft highlights, a bit more colour and contrast, light vignette
 vec3 grade(vec3 c){
   c=max(c,0.0); vec3 hi=0.8+0.2*(1.0-exp(-(c-0.8)*5.0)); c=mix(c,hi,step(0.8,c));
-  float l=dot(c,vec3(0.299,0.587,0.114)); c=mix(vec3(l),c,1.12); c=(c-0.5)*1.06+0.5;
-  vec2 q=gl_FragCoord.xy/max(u_res,vec2(1.0))-0.5; c*=1.0-0.22*pow(clamp(length(q)*1.35,0.0,1.0),2.6);
+  float l=dot(c,vec3(0.299,0.587,0.114)); c=mix(vec3(l),c,1.16); c=(c-0.5)*1.1+0.5;
+  c=mix(c*vec3(0.9,0.95,1.08),c*vec3(1.03,1.0,0.95),smoothstep(0.15,0.65,l));
+  vec2 q=gl_FragCoord.xy/max(u_res,vec2(1.0))-0.5; c*=1.0-0.18*pow(clamp(length(q)*1.35,0.0,1.0),2.6);
   return clamp(c,0.0,1.0);
 }
 void main(){
   if(v_m==10){ o=v_c; return; }                                                   // unlit
   if(v_m==11){ float r=length(v_lp.xz)*2.0; o=vec4(v_c.rgb, v_c.a*(1.0-smoothstep(0.35,1.0,r))); return; } // soft disc
   vec3 n=normalize(v_n);
-  vec3 base=v_c.rgb*pat(v_m, v_pp, n);
+  float dE=distance(v_wp,u_eye);
+  vec3 base=v_c.rgb*mix(pat(v_m, v_pp, n), 0.9, smoothstep(30.0,95.0,dE));
   float ndl=dot(n,u_sun);
   float sh= ndl>-0.05 ? shadowAt(v_wp,n) : 1.0;
-  float dif= (v_m==17 ? max((ndl+0.45)/1.45,0.0) : max(ndl,0.0))*sh;
+  float dif= (v_m==17 ? max((ndl+0.45)/1.45,0.0) : max(ndl,0.0)*0.82+smoothstep(-0.1,0.3,ndl)*0.18)*sh;
   vec3 hemi=mix(u_gnd,u_sky,n.y*0.5+0.5);
-  vec3 col=base*(hemi*0.66+u_sunCol*dif*0.82);
+  vec3 col=base*(hemi*vec3(0.63,0.635,0.66)+u_sunCol*dif*0.92);
+  if(v_m==3||v_m==5||v_m==6||v_m==8||v_m==14||v_m==26){ vec3 V=normalize(u_eye-v_wp); float fr=pow(1.0-max(dot(n,V),0.0),4.0);
+    col+=u_sky*fr*(v_m==14?0.4:0.09); vec3 Hh=normalize(u_sun+V);
+    col+=u_sunCol*pow(max(dot(n,Hh),0.0),v_m==14?140.0:36.0)*(v_m==14?1.0:(v_m==3||v_m==6)?0.22:0.05)*sh*step(0.0,ndl); }
   if(u_plR>0.0){ vec3 L=u_pl-v_wp; float dl=length(L); L/=dl; float at=1.0/(1.0+dl*dl/(u_plR*u_plR));
     float pd= v_m==17 ? max((dot(n,L)+0.4)/1.4,0.0) : max(dot(n,L),0.0); col+=base*u_plCol*pd*at; }
   if(v_m>=16 || v_m==13){
@@ -215,9 +245,9 @@ void main(){
     float rim=pow(1.0-max(dot(n,V),0.0),3.0); col+=u_rim*rim;
   }
   if(v_m==15){ col += v_c.rgb*0.6; }                                              // glowing glass / lamps
-  float d=distance(v_wp,u_eye);
-  vec3 fc=u_fog+u_sunCol*0.22*pow(max(dot((v_wp-u_eye)/max(d,0.001),u_sun),0.0),6.0);
-  col=mix(col,fc,smoothstep(u_fogR.x,u_fogR.y,d));
+  float d=dE;
+  vec3 fc=u_fog+u_sunCol*0.1*pow(max(dot((v_wp-u_eye)/max(d,0.001),u_sun),0.0),4.0);
+  col=mix(col,fc,smoothstep(u_fogR.x,u_fogR.y,d)*0.94);
   o=vec4(grade(col), v_c.a);
 }`;
 const VS_STATIC = `#version 300 es
@@ -244,7 +274,7 @@ out vec2 v_ndc; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2), float(gl_Ver
 const FS_SKY = `#version 300 es
 precision highp float; in vec2 v_ndc; out vec4 o;
 uniform mat4 u_ivp; uniform vec3 u_eye, u_sun, u_top, u_hor, u_fog, u_disc; uniform float u_time, u_cloud, u_stars; uniform vec2 u_res;
-float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float h(vec2 p){ p=mod(p,289.0); vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
 float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
 void main(){
   vec4 w=u_ivp*vec4(v_ndc,1.0,1.0); vec3 d=normalize(w.xyz/w.w-u_eye);
@@ -258,7 +288,7 @@ void main(){
     float au=smoothstep(0.12,0.3,d.y)*smoothstep(0.75,0.35,d.y)*n2(vec2(az*2.6+u_time*0.015, d.y*3.0))*n2(vec2(az*9.0-u_time*0.03, d.y*1.5));
     c+=vec3(0.15,0.85,0.55)*au*au*1.4*u_stars;
   }
-  if(d.y>0.02){ vec2 cp=d.xz/d.y*1.6+vec2(u_time*0.02,0.0); float cl=n2(cp)*0.6+n2(cp*2.3)*0.3+n2(cp*5.1)*0.1;
+  if(d.y>0.02){ vec2 cp=d.xz/(d.y+0.12)*1.3+vec2(u_time*0.02,0.0); float cl=n2(cp)*0.6+n2(cp*2.3)*0.3+n2(cp*5.1)*0.1;
     c=mix(c,vec3(1.0),smoothstep(0.55,0.85,cl)*u_cloud*smoothstep(0.02,0.25,d.y)); }
   c=max(c,0.0); vec3 hi=0.8+0.2*(1.0-exp(-(c-0.8)*5.0)); c=mix(c,hi,step(0.8,c));
   float l=dot(c,vec3(0.299,0.587,0.114)); c=mix(vec3(l),c,1.1);

@@ -1,8 +1,8 @@
 // ضربة الديرة — main game
-import * as EN from './engine.js?v=11';
-import * as D from './data.js?v=11';
+import * as EN from './engine.js?v=12';
+import * as D from './data.js?v=12';
 // all game files must come from the same update (the iPad sometimes renames downloads to "game 2.js")
-const GAME_V = 11;
+const GAME_V = 12;
 if (D.VERSION !== GAME_V || window.__V !== GAME_V || EN.ENGINE_V !== GAME_V) {
   const m = document.getElementById('bootMsg');
   if (m) m.innerHTML = '📦 ملفات اللعبة مو من نفس التحديث<br><small>ارفع <b>index.html</b> و <b>game.js</b> و <b>data.js</b> و <b>engine.js</b> مع بعض (تأكد من الأسماء بالضبط)</small>';
@@ -41,7 +41,7 @@ const saveSet = () => lsSet('ds_set', SET), saveProf = () => lsSet('ds_prof', PR
 
 // ============================== renderer ==============================
 const cv = $('#cv');
-const R = createRenderer(cv, { aa: SET.q >= 2 && !TOUCH, keep: !!window.__KEEP });
+const R = createRenderer(cv, { aa: SET.q >= 1, keep: !!window.__KEEP }); // MSAA is cheap on iPad (tile GPU) and removes jagged edges
 function applyGfx() { R.setShadow(SET.q === 0 ? 0 : SET.q === 1 ? 1024 : 2048, SET.q === 2 ? 34 : 26); }
 const resScale = () => [0.6, Math.min(devicePixelRatio || 1, 1.3), Math.min(devicePixelRatio || 1, 2)][SET.q] || 1;
 const LOOK = new Map();

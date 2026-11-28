@@ -1,6 +1,6 @@
 // ضربة الديرة — weapons, characters, modes and maps
-import { hex } from './engine.js?v=11';
-export const VERSION = 11;
+import { hex } from './engine.js?v=12';
+export const VERSION = 12;
 
 // spread in degrees, ranges in meters, rl = reload seconds, spd = move speed multiplier
 export const WEAPONS = [
@@ -84,7 +84,12 @@ function builder(){
   const B = [];
   const A = {
     B,
-    box(x, z, w, d, h, y, m, c, o){ B.push({x0:x-w/2, x1:x+w/2, z0:z-d/2, z1:z+d/2, y0:y||0, y1:(y||0)+h, m, c:hex(c), nc:!!(o&&o.nc), nj:!!(o&&o.nj), nomm:!!(o&&o.nomm)}); },
+    box(x, z, w, d, h, y, m, c, o){ B.push({x0:x-w/2, x1:x+w/2, z0:z-d/2, z1:z+d/2, y0:y||0, y1:(y||0)+h, m, c:hex(c), nc:!!(o&&o.nc), nj:!!(o&&o.nj), nomm:!!(o&&o.nomm), inv:!!(o&&o.inv)}); },
+    // round decoration (no collision): shape 'ball' | 'cyl' | 'cone' | 'taper'; o: {yaw, pitch, roll, c2 (top colour)}
+    sh(shape, cx, cy, cz, sx, sy, sz, m, c, o){ o=o||{}; B.push({rot:1, shape, cx, cy, cz, sx, sy, sz, yaw:o.yaw||0, pitch:o.pitch||0, roll:o.roll||0, m, c:hex(c), c2:o.c2!=null?hex(o.c2):null, nc:true, nj:true}); },
+    // a cylinder from point p to point q
+    limb(p, q, r, m, c){ const dx=q[0]-p[0], dy=q[1]-p[1], dz=q[2]-p[2], L=Math.hypot(dx,dy,dz), th=Math.acos(dy/L), yaw=Math.atan2(dz, -dx);
+      A.sh('taper', (p[0]+q[0])/2, (p[1]+q[1])/2, (p[2]+q[2])/2, r, L, r, m, c, {yaw: Math.hypot(dx,dz)<1e-4?0:yaw, roll: th}); },
     // floor/ceiling slab with an optional rectangular hole [x0,z0,x1,z1] (for stairs)
     slab(x, z, w, d, y, t, hole, m, c){
       const X0=x-w/2, X1=x+w/2, Z0=z-d/2, Z1=z+d/2, o={nomm:1};
@@ -129,26 +134,58 @@ function builder(){
         if(dir==='n') A.box(x, z-k, width, run, hh, 0, m, c); else if(dir==='s') A.box(x, z+k, width, run, hh, 0, m, c);
         else if(dir==='e') A.box(x+k, z, run, width, hh, 0, m, c); else A.box(x-k, z, run, width, hh, 0, m, c); }
     },
+    // grass tufts scattered over a rectangle, skipping anything solid; only on ground that is grass (mat 9)
+    tufts(x0, z0, x1, z1, n, c){ let seed=(x0*31+z0*17+n)|0; const rnd=()=>{ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff; };
+      const solid=A.B.filter(b=>!b.nc && !b.rot && b.y1>0.1), grass=A.B.filter(b=>!b.rot && b.m===9 && b.y1<0.1);
+      for(let i=0;i<n;i++){ const x=x0+rnd()*(x1-x0), z=z0+rnd()*(z1-z0), yaw=rnd()*6.28, k=0.7+rnd()*0.6;
+        if(solid.some(b=>x>b.x0-0.3 && x<b.x1+0.3 && z>b.z0-0.3 && z<b.z1+0.3)) continue;
+        if(!grass.some(b=>x>b.x0 && x<b.x1 && z>b.z0 && z<b.z1)) continue;
+        for(let j=0;j<3;j++){ const a=yaw+j*2.1; A.deco(x+Math.sin(a)*0.06, 0.16*k, z+Math.cos(a)*0.06, 0.07, 0.36*k, 0.03, a, 0, 9, j%2?shade(c,.18):c, (j-1)*0.35); } } },
     crate(x, z, s, lv, c){ for(let i=0;i<(lv||1);i++){ A.box(x, z, s, s, s, i*s, 4, c||0x9a6b3c); } },
-    barrel(x, z, c){ A.box(x, z, 0.7, 0.7, 1.0, 0, 6, c||0xb03a2e); A.box(x, z, 0.74, 0.74, 0.06, 0.3, 6, 0x333333, {nc:1}); A.box(x, z, 0.74, 0.74, 0.06, 0.7, 6, 0x333333, {nc:1}); },
-    palm(x, z, h){ h=h||5.5; A.box(x, z, 0.38, 0.38, h, 0, 4, 0x8a6a45);
-      for(let i=0;i<7;i++){ const a=i/7*Math.PI*2; A.deco(x+Math.sin(a)*1.1, h+0.15, z+Math.cos(a)*1.1, 0.55, 0.07, 2.4, a, 0.42, 9, i%2?0x4f8a3a:0x3f7a30); }
-      A.box(x, z, 0.6, 0.6, 0.5, h-0.2, 9, 0x5a7a2a, {nc:1}); },
-    tree(x, z){ A.box(x, z, 0.4, 0.4, 2.6, 0, 4, 0x6b4a2e); A.deco(x, 3.3, z, 2.6, 1.8, 2.6, 0.3, 0, 9, 0x4c8a3a); A.deco(x, 4.4, z, 1.7, 1.3, 1.7, 1.1, 0, 9, 0x5a9a44); },
+    barrel(x, z, c){ c=c||0xb03a2e; A.box(x, z, 0.7, 0.7, 1.0, 0, 6, c, {inv:1});
+      A.sh('cyl', x, 0.5, z, 0.72, 1.0, 0.72, 6, c); for(const y of [0.08, 0.36, 0.68, 0.94]) A.sh('cyl', x, y, z, 0.76, 0.05, 0.76, 6, shade(c, .45));
+      A.sh('cyl', x, 1.005, z, 0.6, 0.01, 0.6, 6, shade(c, .25)); A.sh('cyl', x+0.18, 1.02, z+0.1, 0.1, 0.04, 0.1, 6, 0x8a8a8a); },
+    palm(x, z, h){ h=h||5.5; A.box(x, z, 0.38, 0.38, h, 0, 4, 0x8a6a45, {inv:1});
+      const lean=(((x*7.3+z*3.1)%1)+1)%1*0.9-0.45, seg=6; let px=x, py=0;
+      for(let i=1;i<=seg;i++){ const t=i/seg, nx=x+lean*t*t, ny=h*t; A.limb([px,py,z],[nx,ny,z], 0.46-t*0.12, 4, i%2?0x8a6a45:0x74583a); px=nx; py=ny; }
+      A.sh('ball', px, py+0.05, z, 0.7, 0.55, 0.7, 9, 0x4a6a2a, {c2:0x6a8a3a});
+      for(let i=0;i<9;i++){ const a=i/9*Math.PI*2+0.3, sa=Math.sin(a), ca=Math.cos(a), dr=0.55+(i%3)*0.12;
+        A.deco(px+sa*0.8, py+0.32, z+ca*0.8, 0.62, 0.06, 1.7, a, -0.18, 9, i%2?0x5a9a3c:0x4a8a30);
+        A.deco(px+sa*2.05, py+0.3-Math.sin(dr)*0.8, z+ca*2.05, 0.5, 0.05, 1.7, a, dr, 9, i%2?0x4e8e34:0x3e7a2a);
+        A.deco(px+sa*3.0, py-0.4-Math.sin(dr)*1.4, z+ca*3.0, 0.3, 0.04, 0.9, a, dr+0.5, 9, 0x3a7026); }
+      for(let i=0;i<4;i++){ const a=i*1.7; A.sh('ball', px+Math.sin(a)*0.32, py-0.32, z+Math.cos(a)*0.32, 0.3, 0.3, 0.3, 4, 0x6a4a24); } },
+    tree(x, z){ A.box(x, z, 0.5, 0.5, 3.0, 0, 4, 0x6b4a2e, {inv:1});
+      const v=(((x*12.9+z*7.7)%1)+1)%1, bark=0x6e5038, dk=0x356e2a, lt=0x82c04e, top=3.0;
+      A.sh('taper', x, 1.0, z, 0.62, 2.0, 0.62, 4, bark); A.sh('taper', x, 2.55, z, 0.42, 1.3, 0.42, 4, bark);
+      for(let k=0;k<3;k++){ const a=k*2.1+v*2; A.sh('ball', x+Math.cos(a)*0.28, 0.12, z+Math.sin(a)*0.28, 0.34, 0.3, 0.34, 4, shade(bark, .2)); }
+      const tips=[[1.5,3.4,0.3],[-1.3,3.5,0.8],[0.2,3.7,-1.5],[-0.1,4.4,0.1]];
+      for(let k=0;k<3;k++){ const t=tips[k], ca=Math.cos(v*6.28), sa=Math.sin(v*6.28), tx=x+t[0]*ca-t[2]*sa, tz=z+t[0]*sa+t[2]*ca; A.limb([x, top, z], [x+(tx-x)*0.75, t[1]-0.3, z+(tz-z)*0.75], 0.2, 4, bark); }
+      for(let k=0;k<4;k++){ const t=tips[k], ca=Math.cos(v*6.28), sa=Math.sin(v*6.28), tx=x+t[0]*ca-t[2]*sa, tz=z+t[0]*sa+t[2]*ca, r=k===3?2.1:1.75;
+        A.sh('ball', tx, t[1], tz, r*1.1, r*0.78, r*1.1, 9, dk, {c2:lt}); A.sh('ball', tx-0.2, t[1]+r*0.32, tz+0.15, r*0.62, r*0.45, r*0.62, 9, 0x5a9a3c, {c2:0x9ad060}); } },
     container(x, z, ori, c, lv){ const L=6.1, S=2.44, H=2.6, y=(lv||0)*H, w=ori==='x'?L:S, d=ori==='x'?S:L;
       A.box(x, z, w, d, H, y, 3, c);
       // door frame bars on the short ends
-      for(const s of [-1,1]){ if(ori==='x') A.box(x+s*(L/2+0.02), z, 0.05, S*0.9, H*0.9, y+0.12, 6, 0x2a2a2a, {nc:1}); else A.box(x, z+s*(L/2+0.02), S*0.9, 0.05, H*0.9, y+0.12, 6, 0x2a2a2a, {nc:1}); } },
+      // corrugated doors with lock rods on the short ends, steel corner posts
+      const dc=shade(c, .18), rod=0x8a8a8a;
+      for(const s of [-1,1]){ const ex=ori==='x'?x+s*(L/2+0.02):x, ez=ori==='x'?z:z+s*(L/2+0.02), bxf=(o2, ww, hh, yy, cc, mm)=>{ if(ori==='x') A.box(ex+s*0.02, ez+o2, 0.05, ww, hh, yy, mm, cc, {nc:1}); else A.box(ex+o2, ez+s*0.02, ww, 0.05, hh, yy, mm, cc, {nc:1}); };
+        bxf(0, S*0.94, H*0.9, y+0.12, dc, 3); bxf(0, 0.04, H*0.9, y+0.12, shade(c,.4), 6);
+        for(const o2 of [-0.85,-0.35,0.35,0.85]) bxf(o2*S/2.44*1.0, 0.05, H*0.86, y+0.16, rod, 6);
+        for(const o2 of [-0.6,0.6]) bxf(o2*S/2.44, 0.18, 0.12, y+1.1, rod, 6); }
+      for(const a of [-1,1]) for(const b of [-1,1]) A.box(x+a*(w/2-0.06), z+b*(d/2-0.06), 0.16, 0.16, H, y, 6, shade(c,.3), {nc:1});
+      A.box(x, z, w+0.02, d+0.02, 0.08, y+H-0.04, 6, shade(c,.25), {nc:1}); A.box(x, z, w+0.02, d+0.02, 0.1, y, 6, shade(c,.35), {nc:1}); },
     car(x, z, ori, c){ const L=4.2, W=1.8, ax=ori==='x', w=ax?L:W, d=ax?W:L;
       A.box(x, z, w, d, 1.0, 0, 6, c);
       A.box(x, z, ax?2.2:1.62, ax?1.62:2.2, 0.68, 1.0, 14, 0x2c3a48);
       A.box(x, z, w+0.04, d+0.04, 0.28, 0, 6, 0x1c1c1c, {nc:1});
-      for(const a of [-1,1]) for(const b of [-1,1]) A.box(x+(ax?a*1.35:b*0.92), z+(ax?b*0.92:a*1.35), ax?0.7:0.26, ax?0.26:0.7, 0.7, 0, 6, 0x151515, {nc:1});
+      for(const a of [-1,1]) for(const b of [-1,1]){ const wx=x+(ax?a*1.35:b*0.92), wz=z+(ax?b*0.92:a*1.35), rot=ax?{pitch:Math.PI/2}:{roll:Math.PI/2};
+        A.sh('cyl', wx, 0.36, wz, 0.72, 0.28, 0.72, 19, 0x161616, rot); A.sh('cyl', ax?wx:wx+b*0.15, 0.36, ax?wz+b*0.15:wz, 0.38, 0.02, 0.38, 6, 0xb8bcc0, rot); }
       A.box(x+(ax?L/2:0), z+(ax?0:L/2), ax?0.04:1.2, ax?1.2:0.04, 0.18, 0.6, 15, 0xfff2c0, {nc:1}); },
-    lamp(x, z){ A.box(x, z, 0.16, 0.16, 4.2, 0, 6, 0x555a60); A.box(x, z, 0.5, 0.5, 0.2, 4.2, 15, 0xfff0b0, {nc:1}); },
+    lamp(x, z){ A.box(x, z, 0.16, 0.16, 4.2, 0, 6, 0x555a60, {inv:1}); A.sh('cyl', x, 0.25, z, 0.32, 0.5, 0.32, 6, 0x45494e); A.sh('taper', x, 2.35, z, 0.16, 3.7, 0.16, 6, 0x555a60);
+      A.sh('cone', x, 4.45, z, 0.7, 0.3, 0.7, 6, 0x3a3e44); A.sh('ball', x, 4.22, z, 0.38, 0.3, 0.38, 15, 0xfff0b0); },
   };
   return A;
 }
+function shade(c, k){ const r=(c>>16)&255, g=(c>>8)&255, b=c&255; return (Math.round(r*(1-k))<<16)|(Math.round(g*(1-k))<<8)|Math.round(b*(1-k)); }
 function themeFrom(t){ const n=Math.hypot(...t.sun); return {sun:t.sun.map(v=>v/n), sunCol:hex(t.sunCol), sky:hex(t.sky), gnd:hex(t.gnd), fog:hex(t.fog), fogR:t.fogR, top:hex(t.top), hor:hex(t.hor), cloud:t.cloud}; }
 
 // ---------------- MAP 0: السوق القديم ----------------
@@ -269,6 +306,7 @@ function mapHara(){
   A.tree(-12,-17); A.tree(12,-17.5); A.tree(-12,17); A.tree(12,17.5); A.tree(-24,-10); A.tree(24,10);
   A.box(-9,-5.9,0.6,0.6,1.1,0,6,0x2f6b3a); A.box(9,5.9,0.6,0.6,1.1,0,6,0x2f6b3a); A.box(24,-5.9,0.6,0.6,1.1,0,6,0x2f6b3a); A.box(-24,5.9,0.6,0.6,1.1,0,6,0x2f6b3a);
   A.lamp(-18,-4.2); A.lamp(18,4.2); A.lamp(0,-4.2); A.lamp(0,4.2);
+  A.tufts(-32, -24, 32, 24, 700, 0x6fa040);
   return {
     name:'الحارة', e:'🏘️', d:'بيتين متقابلين وشارع في النص — تقدر تطلع السطوح', sz:'متوسطة',
     boxes:A.B, bounds:[-28,-20,28,20],
@@ -321,6 +359,7 @@ function mapVillage(){
   for (const a of [-1,1]) for (const b of [-1,1]) A.box(a*2.2, -28+b*2.2, 0.4, 0.4, 13, 0, 6, 0x8a8f96, {nc:1});
   A.box(0, -28, 6, 6, 4.5, 13, 6, 0xeeeeee, {nc:1}); A.box(0, -28, 6.1, 6.1, 0.7, 14.6, 6, 0xc0392b, {nc:1});
   A.deco(-40, 4, -60, 50, 18, 20, 0.3, 0.5, 7, 0xb89a6a); A.deco(45, 3, -55, 60, 14, 20, -0.2, 0.45, 7, 0xa88a5a); A.deco(10, 3, 65, 70, 16, 20, 0.1, -0.45, 7, 0xb89a6a);
+  A.tufts(-24, -18, 24, 18, 520, 0x7aac48);
   return {
     name:'القرية التجريبية', e:'🏡', d:'صغيرة وسريعة: بيتين بدورين متقابلين وشارع في النص — بروح نيوك تاون', sz:'صغيرة',
     boxes:A.B, bounds:[-24,-18,24,18],
